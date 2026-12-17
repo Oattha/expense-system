@@ -521,6 +521,12 @@ const Dashboard = () => {
               </p>
             </div>
           </div>
+          <button
+            onClick={() => navigate("/daily")}
+            className={`w-full mt-2 pt-2 border-t border-gray-50 font-bold text-indigo-500 flex items-center justify-center gap-1 active:opacity-60 ${getCls("sub")}`}
+          >
+            <CalendarDays size={10} /> ดูรายรับ-รายจ่ายรายวัน <ArrowRight size={8} />
+          </button>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">

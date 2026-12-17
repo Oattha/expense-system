@@ -7,6 +7,7 @@ import Dashboard from '../pages/Dashboard';
 import Account from '../pages/Account';
 import Transaction from '../pages/Transaction';
 import Report from '../pages/Report';
+import Daily from '../pages/Daily';
 import Profile from '../pages/Profile';
 import AdminFrames from '../pages/AdminFrames';
 import InstallGuide from '../pages/InstallGuide';
@@ -33,6 +34,7 @@ const AppRoutes = () => {
                 <Route path="transaction" element={<Transaction />} />
                 <Route path="account/:id" element={<Account />} /> {/* เส้นทางสำหรับดูรายละเอียดบัญชี */}
                 <Route path="report" element={<Report />} />
+                <Route path="daily" element={<Daily />} />
                 <Route path="profile" element={<Profile />} />
                 <Route path="admin/frames" element={<AdminFrames />} /> {/* เส้นทางสำหรับจัดการกรอบโปรไฟล์ (Admin) */}
             </Route>

@@ -65,7 +65,7 @@ func CreateAccount(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "ไม่สามารถอัปโหลดรูปภาพได้"})
 	}
 	if imageURL != "" {
-		// สมมติว่าใน models.Account มีฟิลด์ ImageURL นะครับ
+		acc.ImageURL = imageURL
 	}
 
 	acc.UserID = uID

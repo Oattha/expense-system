@@ -13,6 +13,7 @@ import (
 	"github.com/cloudinary/cloudinary-go/v2"              // สำหรับ Cloudinary
 	"github.com/cloudinary/cloudinary-go/v2/api/uploader" // สำหรับ Cloudinary
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 // Helper สำหรับอัปโหลดรูปภาพหลักฐานการโอนไป Cloudinary
@@ -51,18 +52,33 @@ func CreateTransaction(c *fiber.Ctx) error {
 	uID := c.Locals("user_id").(uint)
 
 	// 1. รับค่าจาก FormValue
-	amount, _ := strconv.ParseFloat(c.FormValue("amount"), 64)
+	amount, err := strconv.ParseFloat(c.FormValue("amount"), 64)
+	if err != nil || amount <= 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "จำนวนเงินต้องเป็นตัวเลขมากกว่า 0"})
+	}
 	tType := c.FormValue("type")
+	if tType != "income" && tType != "expense" && tType != "transfer" {
+		return c.Status(400).JSON(fiber.Map{"error": "ประเภทรายการต้องเป็น income, expense หรือ transfer"})
+	}
 	category := c.FormValue("category")
 	note := c.FormValue("note")
-	accID, _ := strconv.ParseUint(c.FormValue("account_id"), 10, 32)
-	
+	accID, err := strconv.ParseUint(c.FormValue("account_id"), 10, 32)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "account_id ไม่ถูกต้อง"})
+	}
+
 	// เพิ่มการรับค่าบัญชีปลายทาง (สำหรับ transfer)
 	toAccIDStr := c.FormValue("to_account_id")
 	var toAccID uint
 	if toAccIDStr != "" {
-		val, _ := strconv.ParseUint(toAccIDStr, 10, 32)
+		val, err := strconv.ParseUint(toAccIDStr, 10, 32)
+		if err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": "to_account_id ไม่ถูกต้อง"})
+		}
 		toAccID = uint(val)
+	}
+	if tType == "transfer" && toAccID == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "To account is required for transfer"})
 	}
 
 	// รับค่าวันที่
@@ -98,56 +114,43 @@ func CreateTransaction(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Could not create transaction"})
 	}
 
+	// --- ปรับปรุง Logic การอัปเดตยอดเงินตามคัมภีร์โอ๊ต ---
+	// บวก / ลบยอดใน SQL ตรงๆ (balance = balance + ?) กันยอดหายเวลาบันทึกพร้อมกัน
+	sourceDelta := t.Amount
+	if t.Type == "expense" || t.Type == "transfer" {
+		sourceDelta = -t.Amount
+	}
+
 	// บัญชีต้นทาง
-	var acc models.Account
-	if err := tx.First(&acc, t.AccountID).Error; err != nil {
+	res := tx.Model(&models.Account{}).Where("id = ?", t.AccountID).
+		Update("balance", gorm.Expr("balance + ?", sourceDelta))
+	if res.Error != nil {
+		tx.Rollback()
+		return c.Status(500).JSON(fiber.Map{"error": "Could not update account balance"})
+	}
+	if res.RowsAffected == 0 {
 		tx.Rollback()
 		return c.Status(404).JSON(fiber.Map{"error": "Account not found"})
 	}
 
-	// --- ปรับปรุง Logic การอัปเดตยอดเงินตามคัมภีร์โอ๊ต ---
+	// บัญชีปลายทาง (เฉพาะโอนเงิน)
 	if t.Type == "transfer" {
-		// ตรวจสอบว่ามีบัญชีปลายทางส่งมาไหม
-		if t.ToAccountID == 0 {
-			tx.Rollback()
-			return c.Status(400).JSON(fiber.Map{"error": "To account is required for transfer"})
-		}
-
-		// 1. หักเงินบัญชีต้นทาง
-		acc.Balance -= t.Amount
-		if err := tx.Save(&acc).Error; err != nil {
-			tx.Rollback()
-			return c.Status(500).JSON(fiber.Map{"error": "Could not update source account balance"})
-		}
-
-		// 2. เพิ่มเงินบัญชีปลายทาง
-		var toAcc models.Account
-		if err := tx.First(&toAcc, t.ToAccountID).Error; err != nil {
-			tx.Rollback()
-			return c.Status(404).JSON(fiber.Map{"error": "Destination account not found"})
-		}
-		toAcc.Balance += t.Amount
-		if err := tx.Save(&toAcc).Error; err != nil {
+		res := tx.Model(&models.Account{}).Where("id = ?", t.ToAccountID).
+			Update("balance", gorm.Expr("balance + ?", t.Amount))
+		if res.Error != nil {
 			tx.Rollback()
 			return c.Status(500).JSON(fiber.Map{"error": "Could not update destination account balance"})
 		}
-
-	} else {
-		// Logic ปกติ (Expense / Income)
-		if t.Type == "expense" {
-			acc.Balance -= t.Amount
-		} else {
-			acc.Balance += t.Amount
-		}
-
-		if err := tx.Save(&acc).Error; err != nil {
+		if res.RowsAffected == 0 {
 			tx.Rollback()
-			return c.Status(500).JSON(fiber.Map{"error": "Could not update account balance"})
+			return c.Status(404).JSON(fiber.Map{"error": "Destination account not found"})
 		}
 	}
 	// ----------------------------------------------
 
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Could not save transaction"})
+	}
 
 	// --- แก้ไขส่วนการล้าง Cache ให้ครอบคลุมทุกเงื่อนไข ---
 	// 1. ล้าง Cache ส่วน Summary (Dashboard)
@@ -187,7 +190,7 @@ func GetAnnualStats(c *fiber.Ctx) error {
 
 	year := c.Query("year", fmt.Sprintf("%d", time.Now().Year()))
 
-	var stats []MonthlyStat
+	stats := make([]MonthlyStat, 0)
 
 	query := `
 	SELECT 
@@ -215,7 +218,9 @@ func GetAnnualStats(c *fiber.Ctx) error {
 	for rows.Next() {
 		var mNum string
 		var savings float64
-		rows.Scan(&mNum, &savings)
+		if err := rows.Scan(&mNum, &savings); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": "ไม่สามารถอ่านข้อมูลสถิติได้"})
+		}
 		stats = append(stats, MonthlyStat{
 			Month:   monthNames[mNum],
 			Savings: savings,

@@ -28,6 +28,8 @@ func Setup(app *fiber.App) {
     p.Put("/user/cycle", controllers.UpdateCycleDate)
     // ในกลุ่ม Protected (p)
     p.Get("/stats/annual", controllers.GetAnnualStats)
+    p.Get("/stats/daily", controllers.GetDailyStats)
+    p.Get("/stats/day", controllers.GetDayDetail)
 
     p.Get("/categories", controllers.GetCategories)
     p.Post("/categories", controllers.CreateCategory)
