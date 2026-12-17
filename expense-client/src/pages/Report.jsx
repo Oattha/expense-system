@@ -9,16 +9,21 @@ const COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6'
 const Report = () => {
     const [searchParams] = useSearchParams();
     const type = searchParams.get('type') || 'expense';
+    const isBalance = type === 'balance';
     const [period, setPeriod] = useState('month');
     const [data, setData] = useState([]);
+    const [incomeData, setIncomeData] = useState([]);
+    const [expenseData, setExpenseData] = useState([]);
     const [loading, setLoading] = useState(true);
     const navigate = useNavigate();
 
     // --- State สำหรับตัวกรอง ปี และ เดือน ---
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth() + 1;
-    const [selectedYear, setSelectedYear] = useState(currentYear);
-    const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+    const paramYear = Number(searchParams.get('year'));
+    const paramMonth = Number(searchParams.get('month'));
+    const [selectedYear, setSelectedYear] = useState(paramYear >= 2000 ? paramYear : currentYear);
+    const [selectedMonth, setSelectedMonth] = useState(paramMonth >= 1 && paramMonth <= 12 ? paramMonth : currentMonth);
 
     const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
     const months = [
@@ -34,16 +39,24 @@ const Report = () => {
             setLoading(true);
             try {
                 // ปรับปรุง: ใช้ api instance ยิงไปที่พอร์ต 5000 ตาม .env อัตโนมัติ
-                let url = `/report/categories?type=${type}&period=${period}&year=${selectedYear}`;
-                
-                if (period === 'month' && selectedMonth !== '') {
-                    url += `&month=${selectedMonth}`;
-                } else if (period === 'month' && selectedMonth === '') {
-                    url = `/report/categories?type=${type}&period=year&year=${selectedYear}`;
+                const buildUrl = (t) => {
+                    let url = `/report/categories?type=${t}&period=${period}&year=${selectedYear}`;
+                    if (period === 'month' && selectedMonth !== '') {
+                        url += `&month=${selectedMonth}`;
+                    } else if (period === 'month' && selectedMonth === '') {
+                        url = `/report/categories?type=${t}&period=year&year=${selectedYear}`;
+                    }
+                    return url;
+                };
+
+                if (isBalance) {
+                    const [incRes, expRes] = await Promise.all([api.get(buildUrl('income')), api.get(buildUrl('expense'))]);
+                    setIncomeData(incRes.data || []);
+                    setExpenseData(expRes.data || []);
+                } else {
+                    const res = await api.get(buildUrl(type));
+                    setData(res.data || []);
                 }
-                
-                const res = await api.get(url);
-                setData(res.data || []);
             } catch (err) {
                 console.error("Fetch report error:", err);
             } finally {
@@ -51,9 +64,88 @@ const Report = () => {
             }
         };
         fetchReport();
-    }, [type, period, selectedYear, selectedMonth]); 
+    }, [type, isBalance, period, selectedYear, selectedMonth]); 
 
-    const total = data.reduce((sum, item) => sum + item.amount, 0);
+    const sumOf = (list) => list.reduce((sum, item) => sum + item.amount, 0);
+    const incomeTotal = sumOf(incomeData);
+    const expenseTotal = sumOf(expenseData);
+    const total = isBalance ? incomeTotal - expenseTotal : sumOf(data);
+    const periodLabel = period === 'month' ? (selectedMonth === '' ? `ปี ${selectedYear + 543}` : months.find(m => m.val === selectedMonth)?.name) : period === 'year' ? `ปี ${selectedYear + 543}` : 'วันนี้';
+
+    const renderCategorySection = (title, list, sectionTotal, totalColor) => (
+        <div className="space-y-3 animate-in slide-in-from-bottom-4 duration-500">
+            <div className="flex items-baseline justify-between pl-2 pr-1">
+                <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">{title}</h3>
+                <p className={`text-sm font-black ${totalColor}`}>฿{sectionTotal.toLocaleString()}</p>
+            </div>
+            {list.length === 0 ? (
+                <div className="bg-white p-4 rounded-2xl border border-gray-50 text-center text-[10px] font-bold text-gray-300 uppercase tracking-widest">ไม่มีรายการ</div>
+            ) : (
+                <>
+                    <div className="bg-white p-3 rounded-[2rem] border border-gray-100 shadow-sm h-[200px]">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                                <Pie data={list} dataKey="amount" nameKey="category" innerRadius={45} outerRadius={65} paddingAngle={6} stroke="none">
+                                    {list.map((entry, index) => (
+                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} cornerRadius={8} />
+                                    ))}
+                                </Pie>
+                                <Tooltip
+                                    contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)', fontSize: '10px', fontFamily: 'Kanit' }}
+                                    formatter={(value) => [`฿${value.toLocaleString()}`, 'ยอดรวม']}
+                                />
+                            </PieChart>
+                        </ResponsiveContainer>
+                    </div>
+                    {list.map((item, index) => (
+                        <div key={item.category} className="bg-white p-4 rounded-2xl border border-gray-50 flex items-center justify-between shadow-sm">
+                            <div className="flex items-center gap-4">
+                                <div className="w-3 h-3 rounded-full shadow-sm" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
+                                <span className="text-sm font-bold text-gray-600 uppercase tracking-tight">{item.category}</span>
+                            </div>
+                            <div className="text-right">
+                                <p className="text-sm font-black text-gray-700 tracking-tight">฿{item.amount.toLocaleString()}</p>
+                                <p className="text-[10px] text-gray-400 font-bold">
+                                    {sectionTotal > 0 ? ((item.amount / sectionTotal) * 100).toFixed(1) : 0}%
+                                </p>
+                            </div>
+                        </div>
+                    ))}
+                </>
+            )}
+        </div>
+    );
+
+    const renderBalance = () => (loading ? (
+        <div className="flex flex-col items-center justify-center py-20 gap-4">
+            <div className="w-6 h-6 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">กำลังรวบรวมข้อมูล...</p>
+        </div>
+    ) : (
+        <>
+            <div className="bg-white p-5 rounded-[2rem] border border-gray-100 shadow-sm text-center animate-in fade-in zoom-in duration-500">
+                <p className="text-[10px] font-black text-gray-300 uppercase tracking-widest">คงเหลือ · {periodLabel}</p>
+                <p className={`text-3xl font-black ${total < 0 ? 'text-red-500' : 'text-indigo-600'}`}>฿{total.toLocaleString()}</p>
+                <div className="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-gray-50">
+                    <div>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase">รายรับ</p>
+                        <p className="text-sm font-black text-green-500">฿{incomeTotal.toLocaleString()}</p>
+                    </div>
+                    <div>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase">รายจ่าย</p>
+                        <p className="text-sm font-black text-red-500">฿{expenseTotal.toLocaleString()}</p>
+                    </div>
+                </div>
+                {incomeTotal > 0 && (
+                    <p className="text-[10px] font-bold text-gray-400 mt-3">
+                        ใช้ไป {((expenseTotal / incomeTotal) * 100).toFixed(1)}% ของรายรับ
+                    </p>
+                )}
+            </div>
+            {renderCategorySection('รายรับแยกตามหมวดหมู่', incomeData, incomeTotal, 'text-green-500')}
+            {renderCategorySection('รายจ่ายแยกตามหมวดหมู่', expenseData, expenseTotal, 'text-red-500')}
+        </>
+    ));
 
     return (
         <div className="min-h-screen bg-[#FDFDFD] pb-10 text-[#444] font-kanit">
@@ -63,12 +155,12 @@ const Report = () => {
                         <ChevronLeft size={22}/>
                     </button>
                     <h1 className="font-bold text-gray-700 tracking-tight">
-                        สรุป{type === 'income' ? 'รายรับ' : 'รายจ่าย'}
+                        สรุป{type === 'income' ? 'รายรับ' : isBalance ? 'คงเหลือ' : 'รายจ่าย'}
                     </h1>
                 </div>
                 <div className="text-right">
                     <p className="text-[8px] font-black text-gray-400 uppercase tracking-widest leading-none mb-1">ยอดรวม</p>
-                    <p className={`text-sm font-black ${type === 'income' ? 'text-green-500' : 'text-red-500'}`}>฿{total.toLocaleString()}</p>
+                    <p className={`text-sm font-black ${type === 'income' ? 'text-green-500' : isBalance ? (total < 0 ? 'text-red-500' : 'text-indigo-600') : 'text-red-500'}`}>฿{total.toLocaleString()}</p>
                 </div>
             </header>
 
@@ -120,7 +212,7 @@ const Report = () => {
                     </div>
                 )}
 
-                {!loading && data.length > 0 ? (
+                {isBalance ? renderBalance() : !loading && data.length > 0 ? (
                     <>
                         <div className="bg-white p-5 rounded-[2rem] border border-gray-100 shadow-sm h-[300px] relative transition-all animate-in fade-in zoom-in duration-500">
                             <ResponsiveContainer width="100%" height="100%">
@@ -146,7 +238,7 @@ const Report = () => {
                             </ResponsiveContainer>
                             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-4">
                                 <p className="text-[10px] font-black text-gray-300 uppercase tracking-widest leading-tight">
-                                    {period === 'month' ? (selectedMonth === '' ? `ปี ${selectedYear + 543}` : months.find(m => m.val === selectedMonth)?.name) : period === 'year' ? `ปี ${selectedYear + 543}` : 'วันนี้'}
+                                    {periodLabel}
                                 </p>
                                 <p className="text-2xl font-black text-gray-700">฿{total.toLocaleString()}</p>
                             </div>
