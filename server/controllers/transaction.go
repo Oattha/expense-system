@@ -192,12 +192,17 @@ func GetAnnualStats(c *fiber.Ctx) error {
 
 	stats := make([]MonthlyStat, 0)
 
+	if c.Query("mode") == "cycle" {
+		return getAnnualStatsByCycle(c, uID, year)
+	}
+
 	query := `
 	SELECT 
 		TO_CHAR(date, 'MM') as month_num, 
-		SUM(CASE WHEN type = 'income' THEN amount ELSE -amount END) as savings
+		SUM(CASE WHEN type = 'income' THEN amount WHEN type = 'expense' THEN -amount ELSE 0 END) as savings
 	FROM transactions
 	WHERE user_id = ? 
+	  AND type IN ('income', 'expense')
 	  AND EXTRACT(YEAR FROM date) = ?
 	GROUP BY month_num
 	ORDER BY month_num ASC
@@ -290,4 +295,63 @@ func GetCategoryReport(c *fiber.Ctx) error {
 	common.Rdb.Set(common.Ctx, cacheKey, res, 5*time.Minute)
 
 	return c.JSON(report)
+}
+var thaiMonthShort = []string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
+
+// getAnnualStatsByCycle เงินเก็บรายเดือนแบบตัดรอบบิล รอบของเดือน m ใช้ช่วงเดียวกับการ์ดสรุปรอบบิล (cycleRange)
+func getAnnualStatsByCycle(c *fiber.Ctx, uID uint, yearStr string) error {
+	y, err := strconv.Atoi(yearStr)
+	if err != nil || y < 2000 || y > 2100 {
+		return c.Status(400).JSON(fiber.Map{"error": "year ไม่ถูกต้อง"})
+	}
+
+	var user models.User
+	if err := common.DB.Select("cycle_date").First(&user, uID).Error; err != nil {
+		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบผู้ใช้งาน"})
+	}
+	cycleDate := user.CycleDate
+	if cycleDate == 0 {
+		cycleDate = 1
+	}
+
+	start, _ := cycleRange(y, 1, cycleDate)
+	_, end := cycleRange(y, 12, cycleDate)
+
+	var rows []struct {
+		Date   time.Time
+		Type   string
+		Amount float64
+	}
+	if err := common.DB.Model(&models.Transaction{}).
+		Select("date, type, amount").
+		Where("user_id = ? AND type IN ? AND date >= ? AND date < ?", uID, []string{"income", "expense"}, start, end).
+		Scan(&rows).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "ไม่สามารถดึงข้อมูลสถิติได้"})
+	}
+
+	var savings [12]float64
+	var hasData [12]bool
+	for _, r := range rows {
+		for m := 1; m <= 12; m++ {
+			s, e := cycleRange(y, m, cycleDate)
+			d := r.Date.In(time.Local)
+			if !d.Before(s) && d.Before(e) {
+				if r.Type == "income" {
+					savings[m-1] += r.Amount
+				} else {
+					savings[m-1] -= r.Amount
+				}
+				hasData[m-1] = true
+				break
+			}
+		}
+	}
+
+	stats := make([]MonthlyStat, 0)
+	for i := 0; i < 12; i++ {
+		if hasData[i] {
+			stats = append(stats, MonthlyStat{Month: thaiMonthShort[i], Savings: savings[i]})
+		}
+	}
+	return c.JSON(stats)
 }

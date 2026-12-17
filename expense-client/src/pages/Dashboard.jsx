@@ -105,6 +105,7 @@ const Dashboard = () => {
   const [tempCycleDate, setTempCycleDate] = useState(1);
 
   const [chartData, setChartData] = useState([]);
+  const [annualMode, setAnnualMode] = useState("month");
 
   const navigate = useNavigate();
 
@@ -138,14 +139,12 @@ const Dashboard = () => {
         accountsRes,
         transRes,
         profileRes,
-        statsRes,
         currentMonthRes,
       ] = await Promise.all([
         api.get(`/summary?year=${selectedYear}`),
         api.get("/accounts"),
         api.get(`/transactions?limit=5`),
         api.get("/profile"),
-        api.get(`/stats/annual?year=${selectedYear}`),
         api.get(
           `/summary?month=${selectedMonth}&year=${selectedYear}&period=month`,
         ),
@@ -181,7 +180,6 @@ const Dashboard = () => {
         });
       }
 
-      setChartData(statsRes.data || []);
     } catch (err) {
       console.error("Error fetching data", err);
     } finally {
@@ -192,6 +190,14 @@ const Dashboard = () => {
   useEffect(() => {
     fetchDashboardData();
   }, [selectedYear, selectedMonth, budget, cycleDate]);
+
+  useEffect(() => {
+    const modeParam = annualMode === "cycle" ? "&mode=cycle" : "";
+    api
+      .get(`/stats/annual?year=${selectedYear}${modeParam}`)
+      .then((res) => setChartData(res.data || []))
+      .catch((err) => console.error("Error fetching annual stats", err));
+  }, [selectedYear, annualMode, cycleDate]);
 
   const totalBalanceAcrossAccounts = accounts.reduce(
     (sum, acc) => sum + Number(acc.balance),
@@ -680,6 +686,20 @@ const Dashboard = () => {
               >
                 แนวโน้มเงินเก็บ
               </h3>
+              <div className="flex bg-gray-100 p-0.5 rounded-md ml-1">
+                {[
+                  { val: "month", name: "ตามเดือน" },
+                  { val: "cycle", name: "ตามรอบบิล" },
+                ].map((m) => (
+                  <button
+                    key={m.val}
+                    onClick={() => setAnnualMode(m.val)}
+                    className={`px-1.5 py-0.5 rounded font-bold transition-all ${getCls("sub")} ${annualMode === m.val ? "bg-white text-indigo-600 shadow-sm" : "text-gray-400"}`}
+                  >
+                    {m.name}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="flex items-center gap-1 bg-gray-50 px-2 py-1 rounded-lg border border-gray-100">
               <CalendarDays size={10} className="text-indigo-500" />
