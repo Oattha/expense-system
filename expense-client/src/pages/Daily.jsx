@@ -37,7 +37,7 @@ const Daily = () => {
     const [accounts, setAccounts] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    const selectDate = (d) => setSearchParams({ date: d > today ? today : d });
+    const selectDate = (d) => setSearchParams({ date: d > today ? today : d }, { replace: true });
 
     useEffect(() => {
         api.get('/accounts').then(res => setAccounts(res.data || [])).catch(() => {});
@@ -69,7 +69,7 @@ const Daily = () => {
     return (
         <div className="min-h-screen bg-[#FDFDFD] pb-10 text-[#444] font-kanit">
             <header className="bg-white px-6 py-4 border-b flex items-center gap-4 sticky top-0 z-20 shadow-sm">
-                <button onClick={() => navigate(-1)} className="text-gray-500 hover:text-indigo-600 transition-colors">
+                <button onClick={() => navigate('/dashboard')} className="text-gray-500 hover:text-indigo-600 transition-colors">
                     <ChevronLeft size={22} />
                 </button>
                 <h1 className="font-bold text-gray-700 tracking-tight">รายรับ-รายจ่ายรายวัน</h1>
