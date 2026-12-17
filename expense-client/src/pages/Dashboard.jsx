@@ -199,6 +199,19 @@ const Dashboard = () => {
       .catch((err) => console.error("Error fetching annual stats", err));
   }, [selectedYear, annualMode, cycleDate]);
 
+  // เปิดหน้ารายวันที่วันสุดท้ายของรอบบิลที่เลือก (ไม่เกินวันนี้)
+  const openCycleDaily = () => {
+    const lastDay =
+      cycleDate === 1 || cycleDate === 31
+        ? new Date(selectedYear, selectedMonth, 0)
+        : new Date(selectedYear, selectedMonth - 1, cycleDate - 1);
+    const target = lastDay > new Date() ? new Date() : lastDay;
+    const pad = (n) => String(n).padStart(2, "0");
+    navigate(
+      `/daily?date=${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`,
+    );
+  };
+
   const totalBalanceAcrossAccounts = accounts.reduce(
     (sum, acc) => sum + Number(acc.balance),
     0,
@@ -513,11 +526,14 @@ const Dashboard = () => {
                 {monthlySummary.expense.toLocaleString()}
               </p>
             </div>
-            <div className="space-y-0.5 py-0.5 px-0.5">
+            <div
+              onClick={openCycleDaily}
+              className="space-y-0.5 cursor-pointer active:bg-gray-50 transition-colors py-0.5 px-0.5 rounded-lg"
+            >
               <p
-                className={`font-bold text-gray-400 uppercase ${getCls("sub")}`}
+                className={`font-bold text-gray-400 uppercase flex items-center justify-center gap-0.5 ${getCls("sub")}`}
               >
-                คงเหลือ
+                คงเหลือ <ArrowRight size={6} className="text-gray-300" />
               </p>
               <p className={`font-black text-indigo-600 ${getCls("normal")}`}>
                 ฿
